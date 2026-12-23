@@ -3,6 +3,9 @@ import unicodedata
 import string
 import re
 
+# --------------------------------- clean_keywords ---------------------------------
+REMOVE_KEYWORDS = ["OUT NOW", "FREE DOWNLOAD", "FREE DL", "OFFICIAL VIDEO", "OFFICIAL VISUALIZER", "LYRICS"]
+
 
 # --------------------------------- clean_title_metadata ---------------------------------
 def clean_title_metadata(file_path):
@@ -29,14 +32,10 @@ def clean_title_metadata(file_path):
         print(f"Error: {e}")
 
 
-# --------------------------------- clean_keywords ---------------------------------
-REMOVE_KEYWORDS = ["OUT NOW", "FREE DOWNLOAD", "Free DL", "FREE DL"]
-
-
 def clean_keywords(text, keywords=REMOVE_KEYWORDS):
     for keyword in keywords:
-        # Remove 1 character before and 1 character after the keyword (if present)
-        pattern = rf".?{re.escape(keyword)}.?"
+        # Remove optional surrounding whitespace, brackets, and the keyword itself
+        pattern = rf"\s*[\(\[{{]?\s*{re.escape(keyword)}\s*[\)\]}}]?\s*"
         text = re.sub(pattern, "", text, flags=re.IGNORECASE)
     return text.strip()
 

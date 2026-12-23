@@ -7,6 +7,13 @@ rich
 openpyxl
 mutagen
 yt-dlp
+flask
+flask-cors
+spotipy
+python-dotenv
+google-genai
+librosa
+soundfile
 
 beautifulsoup4==4.9.1
 bs4==0.0.1
@@ -16,6 +23,9 @@ fake-headers==1.0.2
 html5lib==1.0.1
 idna==2.9
 requests
+pyperclip
+textual
+playwright
 six==1.15.0
 soupsieve==2.0.1
 urllib3==1.26.5

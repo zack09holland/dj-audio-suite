@@ -5,11 +5,13 @@ version="1.0.0"
 [general]
 enabled_commands=[
   "downloadMusicList",
+  "spotifyPlaylist",
   "audioMigration",
   "localMusicSearch",
   "convertToALAC",
   "getYouTubeUrls",
   "search_1001tracklists",
+  "harmonicSearch",
   "cleanMetadata",
   "getSongInfo",
   "downloadTest",

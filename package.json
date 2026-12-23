@@ -1,0 +1,8 @@
+{
+  "scripts": {
+    "dev": "concurrently -n flask,vite -c magenta,cyan \"python api.py\" \"npm run dev --prefix web\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}

@@ -3,3 +3,10 @@
 *.pyc
 __pycache__
 !**/__pycache__/
+.claude/
+.cache
+node_modules/
+web/dist/
+library_analysis.json
+tracklist_debug.html
+spotify-download-list.xlsx

@@ -65,6 +65,11 @@ def process_file(file_path, destinations, transfer_type):
         logger.warning(f"No genre found for {os.path.basename(file_path)}")
         return False
 
+    # Skip files with generic/unrefined "Music" genre tag
+    if genre.strip().lower() == "music":
+        logger.warning(f"Skipping {os.path.basename(file_path)} — genre is unrefined ('Music')")
+        return False
+
     filename = os.path.basename(file_path)
     first = True  # For move-once logic
 

@@ -10,7 +10,6 @@ from src.utils.xlsx import (
     append_to_failed_downloads,
     deduplicate_failed_downloads,
     is_already_downloaded,
-    mark_url_red,
 )
 from src.utils.metadata import clean_keywords
 
@@ -30,6 +29,7 @@ _SOURCE_MAP = {
     "vimeo.com": "Vimeo",
 }
 
+
 def _parse_source(url: str) -> str:
     match = re.search(r"https?://(?:www\.)?([^/]+)", url)
     if not match:
@@ -48,6 +48,7 @@ def download_music_from_xlsx(args):
     logger.info(args)
     file = args.get("file")
     output_dir = args.get("output")  # Can be None
+    cookies = args.get("cookies")  # Optional path to cookies.txt
 
     if not os.path.exists(file):
         logger.error(f"File {file} does not exist")
@@ -94,7 +95,13 @@ def download_music_from_xlsx(args):
             # Simulate metadata extraction to get title and artist
             # using yt-dlp to extract metadata without downloading
             with yt_dlp.YoutubeDL(
-                {"quiet": True, "logger": YtDlpLogger(logger), "remote_components": ["ejs:github"], **({"js_runtimes": {_JS_RUNTIME: {}}} if _JS_RUNTIME else {})}
+                {
+                    "quiet": True,
+                    "logger": YtDlpLogger(logger),
+                    "remote_components": ["ejs:github"],
+                    **({"js_runtimes": {_JS_RUNTIME: {}}} if _JS_RUNTIME else {}),
+                    **({"cookiefile": cookies} if cookies else {}),
+                }
             ) as ydl:
                 info_dict = ydl.extract_info(url, download=False)
                 title_raw = (
@@ -158,6 +165,7 @@ def download_music_from_xlsx(args):
                 outtmpl,
                 url,
                 metadata={"title": cleaned_title, "artist": cleaned_artist_name},
+                cookies=cookies,
             )
 
             # Append the newly downloaded file to the past downloads sheet
@@ -166,8 +174,8 @@ def download_music_from_xlsx(args):
             reason = str(e).removeprefix("ERROR: ").strip()
             logger.error(f"Error [{source}] {name}: {reason}")
             append_to_failed_downloads(file, url, reason)
-            mark_url_red(file, url, source_sheet)
 
+    # After processing all rows, deduplicate the failed downloads to avoid duplicates in the log
     deduplicate_failed_downloads(file)
 
 
@@ -183,5 +191,10 @@ def create_subparser(subparsers):
     )
     command_parser.add_argument(
         "--output", default=None, help="Directory to save downloaded files"
+    )
+    command_parser.add_argument(
+        "--cookies",
+        default=None,
+        help="Path to a Netscape-format cookies.txt file (e.g. SoundCloud login cookies for 256kbps)",
     )
     command_parser.set_defaults(func=download_music_from_xlsx)

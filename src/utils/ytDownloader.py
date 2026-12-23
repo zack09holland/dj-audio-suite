@@ -1,7 +1,6 @@
 import os
 import re
 import shutil
-import subprocess
 
 from rich.progress import (
     BarColumn,
@@ -66,30 +65,195 @@ class YtDlpLogger:
     def warning(self, msg):
         self._log.warning(msg)
 
-    def error(self, _msg):
+    def error(self, _):
         pass  # errors are caught and reported by the caller's except block
 
 
 # --------------------------------- search_youtube_url ---------------------------------
 # Function to search and get YouTube URL
-def search_youtube_url(artist, title):
-    query = f"ytsearch1:{artist} - {title}"
-    try:
-        result = subprocess.run(
-            ["yt-dlp", query, "--skip-download", "--print", "%(webpage_url)s"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
-        url = result.stdout.strip()
-        return url if url.startswith("http") else None
-    except Exception as e:
-        logger.error(f"Error fetching URL for {artist} - {title}: {e}")
+def _normalize(s: str) -> str:
+    """Lowercase and strip punctuation for fuzzy comparison."""
+    return re.sub(r"[^\w\s]", "", s.lower()).strip()
+
+
+_STOP_WORDS = {"the", "a", "an", "and", "or", "of", "in", "on", "at", "to", "for", "vs"}
+
+_REMIX_KEYWORDS = {"remix", "edit", "bootleg", "mashup", "rework", "flip", "vip"}
+
+
+def _is_match(artist: str, title: str, duration_s: int, entry: dict) -> bool:
+    """
+    Verify a search result matches the queried track using two signals:
+
+    1. Token match: significant words from the track title must appear in the
+       result metadata, AND the primary artist must appear somewhere in the
+       combined result text.
+
+    2. Duration: result must be within ±30 seconds of the Spotify duration,
+       unless we have high confidence it's the right track (all tokens match,
+       artist in title, and it's not a third-party remix).
+    """
+    import difflib
+
+    result_title = entry.get("title", "")
+    result_uploader = entry.get("uploader") or entry.get("channel") or ""
+    result_duration = entry.get("duration") or 0
+
+    # --- Token-based title check ---
+    title_tokens = [
+        w for w in _normalize(title).split()
+        if len(w) > 2 and w not in _STOP_WORDS
+    ]
+    result_text = _normalize(f"{result_uploader} {result_title}")
+
+    if title_tokens:
+        matched = sum(1 for t in title_tokens if t in result_text)
+        title_ratio = matched / len(title_tokens)
+        title_ok = title_ratio >= 0.5
+        perfect_title_match = title_ratio == 1.0
+    else:
+        title_ok = True
+        perfect_title_match = True
+
+    # --- Artist check ---
+    primary_artist = _normalize(artist.split(",")[0])
+    norm_uploader = _normalize(result_uploader)
+
+    # Strong match: artist name is actually in the uploader field
+    artist_in_uploader = (
+        primary_artist in norm_uploader
+        or difflib.SequenceMatcher(None, primary_artist, norm_uploader).ratio() > 0.5
+    )
+    # Weak match: artist name appears anywhere in the combined text (title + uploader)
+    artist_in_text = primary_artist in result_text
+    artist_ok = artist_in_uploader or artist_in_text
+
+    # --- Third-party remix detection ---
+    # If we're searching for an original track but the result is a remix by
+    # someone else (not the original artist), treat it as low confidence so
+    # the duration check can filter it out.
+    original_is_remix = bool(set(_normalize(title).split()) & _REMIX_KEYWORDS)
+    result_title_words = set(_normalize(result_title).split())
+    is_third_party_remix = (
+        not original_is_remix                              # searching for original
+        and bool(result_title_words & _REMIX_KEYWORDS)    # result is a remix/edit
+        and not artist_in_uploader                        # uploader is not the artist
+    )
+
+    # --- Duration check ---
+    # Skip when high confidence: all title tokens match, artist appears in the
+    # result text (title or uploader), and the result isn't a third-party remix.
+    # Label-uploaded tracks (e.g. Toolroom Records) pass because artist_in_text
+    # is true (artist name appears in the track title) even if not in uploader.
+    high_confidence = perfect_title_match and artist_in_text and not is_third_party_remix
+    if not high_confidence and duration_s and result_duration:
+        if abs(result_duration - duration_s) > 30:
+            return False
+
+    return title_ok and artist_ok
+
+
+def _fmt_duration(seconds) -> str:
+    s = int(seconds or 0)
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _ai_pick_best_result(artist: str, title: str, duration_s: int, entries: list[dict]) -> int | None:
+    """
+    Ask Gemini to pick the best matching result from a list of candidates.
+    Returns the 0-based index of the best match, or None if none match.
+    Falls back silently if GEMINI_API_KEY is not set or the call fails.
+    """
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
         return None
+
+    try:
+        from google import genai
+        client = genai.Client(api_key=api_key)
+
+        candidates = []
+        for i, e in enumerate(entries, 1):
+            r_title    = e.get("title", "Unknown")
+            r_uploader = e.get("uploader") or e.get("channel") or "Unknown"
+            r_dur      = _fmt_duration(e.get("duration") or 0)
+            candidates.append(
+                f'{i}. Title: "{r_title}", Uploader: "{r_uploader}", Duration: {r_dur}'
+            )
+
+        prompt = (
+            f'I need to download the track "{artist} - {title}" '
+            f'(Spotify duration: {_fmt_duration(duration_s)}).\n\n'
+            f'Search results:\n' + "\n".join(candidates) + "\n\n"
+            f"Which result number (1–{len(entries)}) best matches this track?\n"
+            f"Rules:\n"
+            f"- Extended/radio edit duration differences are acceptable\n"
+            f"- Prefer official artist or label uploads over fan reposts\n"
+            f"- Reject remixes or covers by other artists unless the track name explicitly matches\n"
+            f'Reply with only the number (1–{len(entries)}) or "none" if no result is a good match.'
+        )
+
+        response = client.models.generate_content(model="gemini-2.0-flash", contents=prompt)
+        answer = response.text.strip().lower()
+        if answer == "none":
+            return None
+        idx = int(answer) - 1
+        if 0 <= idx < len(entries):
+            return idx
+    except Exception as e:
+        logger.debug(f"AI match error: {e}")
+
+    return None
+
+
+def _search_url(query: str, artist: str = "", title: str = "", duration_s: int = 0) -> str | None:
+    """Search via yt-dlp and return the best matching result.
+    Uses Gemini AI if GEMINI_API_KEY is set, otherwise falls back to heuristic matching.
+    """
+    try:
+        opts = {
+            "quiet": True,
+            "skip_download": True,
+            "extract_flat": True,
+            **({"js_runtimes": {_JS_RUNTIME: {}}} if _JS_RUNTIME else {}),
+        }
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(query, download=False)
+            if not info or not info.get("entries"):
+                return None
+
+            entries = info["entries"]
+
+            # Try AI matching first
+            if artist and title:
+                idx = _ai_pick_best_result(artist, title, duration_s, entries)
+                if idx is not None:
+                    url = entries[idx].get("webpage_url") or entries[idx].get("url", "")
+                    if url.startswith("http"):
+                        return url
+
+            # Fall back to heuristic matching
+            for entry in entries:
+                if artist and title and not _is_match(artist, title, duration_s, entry):
+                    continue
+                url = entry.get("webpage_url") or entry.get("url", "")
+                if url.startswith("http"):
+                    return url
+    except Exception as e:
+        logger.error(f"Search error ({query}): {e}")
+    return None
+
+
+def search_youtube_url(artist: str, title: str, duration_s: int = 0) -> str | None:
+    return _search_url(f"ytsearch3:{artist} - {title}", artist, title, duration_s)
+
+
+def search_soundcloud_url(artist: str, title: str, duration_s: int = 0) -> str | None:
+    return _search_url(f"scsearch3:{artist} - {title}", artist, title, duration_s)
 
 
 # --------------------------------- downloadFile ---------------------------------
-def download_file(outtmpl, url, metadata=None):
+def download_file(outtmpl, url, metadata=None, cookies=None):
     post_args = [
         "-c:v",
         "mjpeg",
@@ -168,6 +332,7 @@ def download_file(outtmpl, url, metadata=None):
         "outtmpl": outtmpl,
         **({"js_runtimes": {_JS_RUNTIME: {}}} if _JS_RUNTIME else {}),
         "remote_components": ["ejs:github"],
+        **({"cookiefile": cookies} if cookies else {}),
         "writethumbnail": True,
         "postprocessors": [
             {"key": "FFmpegExtractAudio", "preferredcodec": "m4a"},

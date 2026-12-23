@@ -1,4 +1,12 @@
 #!/usr/bin/env python
+import sys
+
+# Force UTF-8 on Windows — cp1252 can't encode many Unicode filenames/tags
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 """
 usage: run.py [-h]
 
@@ -20,7 +28,7 @@ from src.config import get_logger, get_enabled_commands
 logger = get_logger(__name__)
 
 # Access argpars Namespace using get method
-setattr(argparse.Namespace, "get", lambda self, key: self.__dict__.get(key))
+setattr(argparse.Namespace, "get", lambda self, key, default=None: self.__dict__.get(key, default))
 
 
 def no_sub_command(args):

@@ -2,10 +2,6 @@ import datetime
 import re
 
 import pandas as pd  # type: ignore
-from openpyxl import load_workbook
-from openpyxl.styles import PatternFill
-
-_RED_FILL = PatternFill(start_color="FFCCCC", end_color="FFCCCC", fill_type="solid")
 
 
 def _sanitize_for_excel(value: str) -> str:
@@ -54,32 +50,6 @@ def deduplicate_failed_downloads(file):
         file, mode="a", if_sheet_exists="replace", engine="openpyxl"
     ) as writer:
         deduped_df.to_excel(writer, sheet_name="failedDownloads", index=False)
-
-
-# --------------------------------- mark_url_red ---------------------------------
-def mark_url_red(file, url, sheet_name):
-    """Color the row matching `url` red in the given sheet."""
-    wb = load_workbook(file)
-    if sheet_name not in wb.sheetnames:
-        return
-    ws = wb[sheet_name]
-
-    # Find the URL column index from the header row
-    header = next(ws.iter_rows(min_row=1, max_row=1))
-    url_col = next(
-        (cell.column for cell in header if str(cell.value or "").strip().lower() == "url"),
-        None,
-    )
-    if url_col is None:
-        return
-
-    for row in ws.iter_rows(min_row=2):
-        if row[url_col - 1].value == url:
-            for cell in row:
-                cell.fill = _RED_FILL
-            break
-
-    wb.save(file)
 
 
 # --------------------------------- is_already_downloaded ---------------------------------
