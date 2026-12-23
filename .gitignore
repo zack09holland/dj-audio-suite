@@ -10,3 +10,9 @@ web/dist/
 library_analysis.json
 tracklist_debug.html
 spotify-download-list.xlsx
+
+# PyInstaller / Inno Setup build output
+dist_app/
+build_app/
+installer_output/
+build_app_log*.txt

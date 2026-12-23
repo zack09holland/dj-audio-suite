@@ -2,20 +2,31 @@ from flask import Flask, request, Response, stream_with_context, jsonify, send_f
 from flask_cors import CORS
 import subprocess, sys, json, os
 
-app = Flask(__name__, static_folder='web/dist', static_url_path='')
+FROZEN = getattr(sys, 'frozen', False)
+# Bundled, read-only assets (web build, etc). In a PyInstaller build these live
+# in the extracted temp dir (sys._MEIPASS); in dev they're next to this file.
+ROOT = sys._MEIPASS if FROZEN else os.path.dirname(os.path.abspath(__file__))
+# Writable location for user-generated files (caches, etc) — the folder the
+# exe itself lives in, since _MEIPASS is a temp dir that gets wiped on exit.
+APP_DIR = os.path.dirname(sys.executable) if FROZEN else ROOT
+
+app = Flask(__name__, static_folder=os.path.join(ROOT, 'web', 'dist'), static_url_path='')
 CORS(app, resources={r"/api/*": {"origins": "*"}})
-ROOT = os.path.dirname(os.path.abspath(__file__))
 
 @app.route('/api/run', methods=['POST'])
 def run_command():
     args = request.json.get('args', [])
-    cmd = [sys.executable, '-u', os.path.join(ROOT, 'run.py')] + args
+    # In a frozen build sys.executable is this exe itself, which dispatches to
+    # the CLI subcommands given a leading --cli marker (see desktop_main.py) —
+    # needed so an empty args list isn't indistinguishable from a bare launch.
+    # In dev sys.executable is the python interpreter, so point it at run.py.
+    cmd = [sys.executable, '--cli'] + args if FROZEN else [sys.executable, '-u', os.path.join(ROOT, 'run.py')] + args
     def generate():
         try:
             env = os.environ.copy()
             env['PYTHONUTF8'] = '1'
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    text=True, encoding='utf-8', errors='replace', bufsize=1, cwd=ROOT, env=env)
+                                    text=True, encoding='utf-8', errors='replace', bufsize=1, cwd=APP_DIR, env=env)
             for line in iter(proc.stdout.readline, ''):
                 yield f"data: {json.dumps({'line': line.rstrip()})}\n\n"
             proc.stdout.close()
@@ -143,7 +154,7 @@ def harmonic_library_search():
     q = request.args.get('q', '').lower().strip()
     cache_path = request.args.get('cache', 'library_analysis.json')
     if not os.path.isabs(cache_path):
-        cache_path = os.path.join(ROOT, cache_path)
+        cache_path = os.path.join(APP_DIR, cache_path)
     try:
         from src.utils.audioAnalysis import load_cache
         cache = load_cache(cache_path)
@@ -173,7 +184,7 @@ def harmonic_recommend():
     cache_path = request.args.get('cache', 'library_analysis.json')
     limit = int(request.args.get('limit', 25))
     if not os.path.isabs(cache_path):
-        cache_path = os.path.join(ROOT, cache_path)
+        cache_path = os.path.join(APP_DIR, cache_path)
     try:
         from src.utils.audioAnalysis import load_cache, find_similar
         cache = load_cache(cache_path)

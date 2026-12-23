@@ -34,11 +34,10 @@ setattr(argparse.Namespace, "get", lambda self, key, default=None: self.__dict__
 def no_sub_command(args):
     print("No sub command specified, use --help for more info.")
     command_cannot_be_executed = 126
-    exit(command_cannot_be_executed)
+    sys.exit(command_cannot_be_executed)
 
 
-if __name__ == "__main__":
-
+def main(argv=None):
     parser = argparse.ArgumentParser(
         description="The entry point the MapRisk Data Utility."
     )
@@ -61,5 +60,9 @@ if __name__ == "__main__":
         sp_mod = __import__(f"src.subparsers.{sub_parser}", fromlist=[""])
         sp_mod.create_subparser(subparsers)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.func(args)
+
+
+if __name__ == "__main__":
+    main()

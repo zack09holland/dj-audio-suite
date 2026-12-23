@@ -2,7 +2,7 @@ import pathlib
 import sys
 import time
 import logging
-import tomli  # type: ignore
+import tomllib
 from functools import wraps
 
 from src.config.ColorFormatter import ColorFormatter
@@ -11,7 +11,7 @@ from src.config.ColorFormatter import ColorFormatter
 # --------------------------------------- Load Configuration ---------------------------------------
 path = pathlib.Path(__file__).parent.parent.parent / "config.toml"
 with path.open(mode="rb") as fp:
-    _conf = tomli.load(fp)
+    _conf = tomllib.load(fp)
 
 
 # --------------------------------------- Logger Stream Handler ---------------------------------------
